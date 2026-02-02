@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reading Reports Generator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=Patrick+Hand&display=swap" rel="stylesheet">
+    
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        /* Print adjustments handled by html2pdf, but good to have CSS backup */
+        @media print {
+            .no-print { display: none; }
+            .print-container { box-shadow: none; border: none; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+        const { createRoot } = ReactDOM;
+
+        // --- Icons (Inline SVGs to replace Lucide dependency) ---
+        const Icon = ({ path, className }) => (
+            <svg 
+                xmlns="http://www.w3.org/2000/svg" 
+                width="24" height="24" 
+                viewBox="0 0 24 24" 
+                fill="none" 
+                stroke="currentColor" 
+                strokeWidth="2" 
+                strokeLinecap="round" 
+                strokeLinejoin="round" 
+                className={className}
+            >
+                {path}
+            </svg>
+        );
+
+        const Icons = {
+            BookOpen: (props) => <Icon {...props} path={<><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></>} />,
+            Download: (props) => <Icon {...props} path={<><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></>} />,
+            User: (props) => <Icon {...props} path={<><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></>} />,
+            Layout: (props) => <Icon {...props} path={<><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></>} />,
+            ChevronDown: (props) => <Icon {...props} path={<polyline points="6 9 12 15 18 9"/>} />,
+        };
+
+        const App = () => {
+            const [studentInfo, setStudentInfo] = useState({
+                name: '',
+                grade: '5', // Default middle school
+                bookTitle: '',
+                author: '',
+                date: new Date().toISOString().split('T')[0],
+                pagesRead: '',
+                genre: 'fiction'
+            });
+
+            const [selectedCategory, setSelectedCategory] = useState('comprehension');
+            const [selectedTemplateId, setSelectedTemplateId] = useState('5w');
+            const [reportData, setReportData] = useState({});
+            const reportRef = useRef();
+
+            // Reset report data when template changes
+            useEffect(() => {
+                setReportData({});
+            }, [selectedTemplateId]);
+
+            // --- Configuration Data ---
+            const gradeLevels = [
+                { value: 'k', label: 'Kindergarten', group: 'elementary' },
+                { value: '1', label: 'Grade 1 (Elementary)', group: 'elementary' },
+                { value: '2', label: 'Grade 2 (Elementary)', group: 'elementary' },
+                { value: '3', label: 'Grade 3 (Elementary)', group: 'elementary' },
+                { value: '4', label: 'Grade 4 (Elementary)', group: 'elementary' },
+                { value: '5', label: 'Grade 5 (Middle)', group: 'middle' },
+                { value: '6', label: 'Grade 6 (Middle)', group: 'middle' },
+                { value: '7', label: 'Grade 7 (Middle)', group: 'middle' },
+                { value: '8', label: 'Grade 8 (Middle)', group: 'middle' },
+                { value: '9', label: 'Grade 9 (High)', group: 'high' },
+                { value: '10', label: 'Grade 10 (High)', group: 'high' },
+                { value: '11', label: 'Grade 11 (High)', group: 'high' },
+            ];
+
+            const categories = [
+                { id: 'comprehension', label: 'Comprehension & Basics', desc: 'Check understanding of the text.' },
+                { id: 'analysis', label: 'Thinking & Analysis', desc: 'Deep dive into themes and logic.' },
+                { id: 'reflection', label: 'Reflective Response', desc: 'Connect text to yourself and the world.' },
+                { id: 'vocabulary', label: 'Vocabulary & Language', desc: 'Focus on words and writing style.' },
+                { id: 'creative', label: 'Creative Alternatives', desc: 'Visual and role-based formats.' },
+                { id: 'critical', label: 'Critical Literacy', desc: 'Power, ethics, and social issues.' },
+                { id: 'quick', label: 'Quick Checks', desc: 'Short summaries and exit slips.' },
+            ];
+
+            const templates = {
+                '5w': {
+                    title: '5Ws + H Report',
+                    category: 'comprehension',
+                    description: 'Identify the key details of the text.',
+                    fields: [
+                        { id: 'who', label: 'Who', placeholder: 'Who is the story about?', type: 'textarea', height: 'h-20' },
+                        { id: 'what', label: 'What', placeholder: 'What happened?', type: 'textarea', height: 'h-20' },
+                        { id: 'when', label: 'When', placeholder: 'When did it take place?', type: 'textarea', height: 'h-20' },
+                        { id: 'where', label: 'Where', placeholder: 'Where is the setting?', type: 'textarea', height: 'h-20' },
+                        { id: 'why', label: 'Why', placeholder: 'Why did things happen this way?', type: 'textarea', height: 'h-20' },
+                        { id: 'how', label: 'How', placeholder: 'How was the problem solved?', type: 'textarea', height: 'h-20' },
+                    ]
+                },
+                'swbst': {
+                    title: 'Somebody-Wanted-But-So-Then',
+                    category: 'comprehension',
+                    description: 'Summarize the plot for narratives.',
+                    fields: [
+                        { id: 'somebody', label: 'Somebody', placeholder: 'Who is the main character?', type: 'input' },
+                        { id: 'wanted', label: 'Wanted', placeholder: 'What was their goal?', type: 'textarea', height: 'h-24' },
+                        { id: 'but', label: 'But', placeholder: 'What was the problem?', type: 'textarea', height: 'h-24' },
+                        { id: 'so', label: 'So', placeholder: 'How did they try to solve it?', type: 'textarea', height: 'h-24' },
+                        { id: 'then', label: 'Then', placeholder: 'What was the final outcome?', type: 'textarea', height: 'h-24' },
+                    ]
+                },
+                'storymap': {
+                    title: 'Story Map',
+                    category: 'comprehension',
+                    description: 'Map out the structure of the story.',
+                    fields: [
+                        { id: 'setting', label: 'Setting', placeholder: 'Time and Place', type: 'input' },
+                        { id: 'characters', label: 'Characters', placeholder: 'List main characters', type: 'input' },
+                        { id: 'problem', label: 'The Problem', placeholder: 'What went wrong?', type: 'textarea', height: 'h-24' },
+                        { id: 'rising', label: 'Rising Action', placeholder: 'Key events leading to the climax', type: 'textarea', height: 'h-32' },
+                        { id: 'climax', label: 'Climax', placeholder: 'The turning point / most exciting part', type: 'textarea', height: 'h-24' },
+                        { id: 'resolution', label: 'Resolution', placeholder: 'How it ended', type: 'textarea', height: 'h-24' },
+                    ]
+                },
+                'sq3r': {
+                    title: 'SQ3R Analysis',
+                    category: 'analysis',
+                    description: 'Survey, Question, Read, Recite, Review.',
+                    fields: [
+                        { id: 'survey', label: 'Survey', placeholder: 'What did you notice scanning the headings/images?', type: 'textarea', height: 'h-24' },
+                        { id: 'question', label: 'Question', placeholder: 'What questions did you have before reading?', type: 'textarea', height: 'h-24' },
+                        { id: 'read', label: 'Read (Key Points)', placeholder: 'Main ideas found while reading.', type: 'textarea', height: 'h-40' },
+                        { id: 'recite', label: 'Recite', placeholder: 'Summarize the section in your own words.', type: 'textarea', height: 'h-32' },
+                        { id: 'review', label: 'Review', placeholder: 'What do you need to remember? Any lingering questions?', type: 'textarea', height: 'h-24' },
+                    ]
+                },
+                'cornell': {
+                    title: 'Cornell Notes',
+                    category: 'analysis',
+                    description: 'Structured note-taking method.',
+                    layout: 'split',
+                    fields: [
+                        { id: 'cues', label: 'Keywords / Questions', placeholder: 'Main concepts...', type: 'textarea', height: 'h-96', width: 'w-1/3' },
+                        { id: 'notes', label: 'Detailed Notes', placeholder: 'Definitions, explanations, facts...', type: 'textarea', height: 'h-96', width: 'w-2/3' },
+                        { id: 'summary', label: 'Summary', placeholder: 'Brief summary of the reading (bottom of page)', type: 'textarea', height: 'h-32', width: 'w-full' },
+                    ]
+                },
+                'cer': {
+                    title: 'Claim-Evidence-Reasoning',
+                    category: 'analysis',
+                    description: 'Construct a logical argument about the text.',
+                    fields: [
+                        { id: 'claim', label: 'Claim', placeholder: 'State an idea or opinion about the text.', type: 'textarea', height: 'h-24' },
+                        { id: 'evidence', label: 'Evidence', placeholder: 'Quote or specific detail from the book.', type: 'textarea', height: 'h-32' },
+                        { id: 'reasoning', label: 'Reasoning', placeholder: 'Explain how the evidence supports your claim.', type: 'textarea', height: 'h-40' },
+                    ]
+                },
+                'reader_response': {
+                    title: 'Reader Response Journal',
+                    category: 'reflection',
+                    description: 'Personal reaction to the text.',
+                    fields: [
+                        { id: 'surprised', label: 'I was surprised by...', placeholder: '...', type: 'textarea', height: 'h-24' },
+                        { id: 'agree', label: 'I agree/disagree with...', placeholder: '...', type: 'textarea', height: 'h-24' },
+                        { id: 'reminds', label: 'This reminds me of...', placeholder: '...', type: 'textarea', height: 'h-24' },
+                        { id: 'questions', label: 'Questions I have...', placeholder: '...', type: 'textarea', height: 'h-24' },
+                    ]
+                },
+                'connections': {
+                    title: 'Text Connections',
+                    category: 'reflection',
+                    description: 'Connect text to Self, Text, and World.',
+                    fields: [
+                        { id: 'text_self', label: 'Text-to-Self', placeholder: 'How does this connect to your life?', type: 'textarea', height: 'h-32' },
+                        { id: 'text_text', label: 'Text-to-Text', placeholder: 'How does this connect to another book/movie?', type: 'textarea', height: 'h-32' },
+                        { id: 'text_world', label: 'Text-to-World', placeholder: 'How does this connect to real-world events?', type: 'textarea', height: 'h-32' },
+                    ]
+                },
+                'vocab_log': {
+                    title: 'Vocabulary Log',
+                    category: 'vocabulary',
+                    description: 'Track new and interesting words.',
+                    isRepeater: true,
+                    repeaterFields: [
+                        { id: 'word', label: 'Word', width: 'w-1/4' },
+                        { id: 'sentence', label: 'Sentence from Text', width: 'w-1/4' },
+                        { id: 'meaning', label: 'Meaning', width: 'w-1/4' },
+                        { id: 'new_sentence', label: 'My Sentence', width: 'w-1/4' },
+                    ]
+                },
+                'language_chart': {
+                    title: 'Language Notice Chart',
+                    category: 'vocabulary',
+                    description: 'Analyze interesting phrases.',
+                    isRepeater: true,
+                    repeaterFields: [
+                        { id: 'phrase', label: 'Interesting Phrase', width: 'w-1/3' },
+                        { id: 'type', label: 'Type (Metaphor, Tone, etc.)', width: 'w-1/3' },
+                        { id: 'effect', label: 'Why is it effective?', width: 'w-1/3' },
+                    ]
+                },
+                'one_pager': {
+                    title: 'One-Pager Planner',
+                    category: 'creative',
+                    description: 'Plan your visual one-pager.',
+                    fields: [
+                        { id: 'quotes', label: 'Key Quotes (to include)', placeholder: 'List 2-3 powerful quotes...', type: 'textarea', height: 'h-32' },
+                        { id: 'themes', label: 'Themes/Big Ideas', placeholder: 'What are the main lessons?', type: 'textarea', height: 'h-24' },
+                        { id: 'visuals', label: 'Visual Plan', placeholder: 'Describe the images/symbols you will draw.', type: 'textarea', height: 'h-32' },
+                        { id: 'reaction', label: 'Personal Reaction', placeholder: 'Your main takeaway.', type: 'textarea', height: 'h-24' },
+                    ]
+                },
+                'character_interview': {
+                    title: 'Character Interview',
+                    category: 'creative',
+                    description: 'Write a script interviewing a main character.',
+                    fields: [
+                        { id: 'interviewer', label: 'Interviewer Name', placeholder: 'Who is asking the questions? (You, a reporter, another character)', type: 'input' },
+                        { id: 'interviewee', label: 'Character Being Interviewed', placeholder: 'Name of the character', type: 'input' },
+                        { id: 'topic', label: 'Main Topic', placeholder: 'What is the interview about? (The climax, a secret, a decision)', type: 'input' },
+                        { id: 'script', label: 'Interview Script (Q&A)', placeholder: 'Interviewer: ...\nCharacter: ...', type: 'textarea', height: 'h-96' },
+                    ]
+                },
+                'power_perspective': {
+                    title: 'Power & Perspective',
+                    category: 'critical',
+                    description: 'Analyze power dynamics in the text.',
+                    fields: [
+                        { id: 'voice_heard', label: 'Whose voice is heard?', placeholder: 'Who gets to speak?', type: 'textarea', height: 'h-24' },
+                        { id: 'voice_missing', label: 'Whose voice is missing?', placeholder: 'Who is silent or ignored?', type: 'textarea', height: 'h-24' },
+                        { id: 'benefit', label: 'Who benefits?', placeholder: 'Who gains power/money/status?', type: 'textarea', height: 'h-24' },
+                        { id: 'harmed', label: 'Who is harmed?', placeholder: 'Who loses out?', type: 'textarea', height: 'h-24' },
+                    ]
+                },
+                'problem_cause': {
+                    title: 'Problem-Cause-Solution',
+                    category: 'critical',
+                    description: 'Analyze a social problem in the text.',
+                    fields: [
+                        { id: 'problem', label: 'Social Problem', placeholder: 'Describe the issue...', type: 'textarea', height: 'h-24' },
+                        { id: 'causes', label: 'Causes', placeholder: 'Why does this problem exist?', type: 'textarea', height: 'h-32' },
+                        { id: 'solutions', label: 'Proposed Solutions', placeholder: 'How can it be fixed?', type: 'textarea', height: 'h-32' },
+                        { id: 'stance', label: 'My Personal Stance', placeholder: 'What do you think?', type: 'textarea', height: 'h-24' },
+                    ]
+                },
+                '321': {
+                    title: '3-2-1 Quick Check',
+                    category: 'quick',
+                    description: '3 things learned, 2 interesting ideas, 1 question.',
+                    fields: [
+                        { id: 'three', label: '3 Things I Learned', placeholder: '1.\n2.\n3.', type: 'textarea', height: 'h-32' },
+                        { id: 'two', label: '2 Interesting Ideas', placeholder: '1.\n2.', type: 'textarea', height: 'h-24' },
+                        { id: 'one', label: '1 Question I Still Have', placeholder: '?', type: 'textarea', height: 'h-20' },
+                    ]
+                },
+                'exit_slip': {
+                    title: 'Exit Slip Summary',
+                    category: 'quick',
+                    description: 'Super short summary.',
+                    fields: [
+                        { id: 'headline', label: 'Headline', placeholder: 'Catchy title for what you read', type: 'input' },
+                        { id: 'subhead', label: 'Sub-heading', placeholder: 'One sentence explanation', type: 'input' },
+                        { id: 'summary', label: 'Summary (Max 50 words)', placeholder: 'The most important part was...', type: 'textarea', height: 'h-24' },
+                    ]
+                }
+            };
+
+            const handleInputChange = (e) => {
+                const { name, value } = e.target;
+                setStudentInfo(prev => ({ ...prev, [name]: value }));
+            };
+
+            const handleReportChange = (id, value) => {
+                setReportData(prev => ({ ...prev, [id]: value }));
+            };
+
+            const handleRepeaterChange = (index, field, value) => {
+                const currentList = reportData.repeater || [{}, {}, {}, {}];
+                const newList = [...currentList];
+                if (!newList[index]) newList[index] = {};
+                newList[index][field] = value;
+                setReportData(prev => ({ ...prev, repeater: newList }));
+            };
+
+            const downloadPDF = () => {
+                const element = reportRef.current;
+                const opt = {
+                    margin: 0.5,
+                    filename: `${studentInfo.name || 'Student'}_${templates[selectedTemplateId].title.replace(/\s+/g, '_')}.pdf`,
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true },
+                    jsPDF: { unit: 'in', format: 'letter', orientation: 'portrait' }
+                };
+
+                if (window.html2pdf) {
+                    window.html2pdf().set(opt).from(element).save();
+                } else {
+                    alert("PDF Generator is loading, please try again in a moment.");
+                }
+            };
+
+            const currentTemplate = templates[selectedTemplateId];
+
+            const isRecommended = (catId) => {
+                const g = studentInfo.grade;
+                const group = gradeLevels.find(gl => gl.value === g)?.group;
+                
+                if (group === 'elementary' && ['comprehension'].includes(catId)) return true;
+                if (group === 'middle' && ['comprehension', 'creative', 'vocabulary', 'reflection'].includes(catId)) return true;
+                if (group === 'high' && ['analysis', 'critical', 'vocabulary', 'reflection'].includes(catId)) return true;
+                return false;
+            };
+
+            return (
+                <div className="min-h-screen bg-slate-50 text-slate-800 font-sans selection:bg-indigo-100 selection:text-indigo-800 pb-20">
+                    
+                    {/* Header */}
+                    <header className="bg-gradient-to-r from-indigo-600 to-purple-700 text-white p-6 shadow-lg">
+                        <div className="max-w-5xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
+                            <div className="flex items-center gap-3">
+                                <Icons.BookOpen className="w-8 h-8 opacity-90" />
+                                <div>
+                                    <h1 className="text-2xl font-bold tracking-tight">Reading Report Generator</h1>
+                                    <p className="text-indigo-100 text-sm">Create, customize, and print your reading analysis</p>
+                                </div>
+                            </div>
+                            <button 
+                                onClick={downloadPDF}
+                                className="flex items-center gap-2 bg-white text-indigo-700 px-5 py-2.5 rounded-full font-semibold hover:bg-indigo-50 transition shadow-sm active:scale-95"
+                            >
+                                <Icons.Download className="w-4 h-4" />
+                                Download PDF
+                            </button>
+                        </div>
+                    </header>
+
+                    <div className="max-w-5xl mx-auto mt-8 px-4 grid grid-cols-1 lg:grid-cols-12 gap-8">
+                        
+                        {/* Left Sidebar: Controls */}
+                        <div className="lg:col-span-4 space-y-6">
+                            
+                            {/* Student & Book Info Card */}
+                            <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+                                <div className="flex items-center gap-2 mb-4 text-indigo-700 font-semibold border-b pb-2">
+                                    <Icons.User className="w-5 h-5" />
+                                    <h2>Student & Book Info</h2>
+                                </div>
+                                
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Full Name</label>
+                                        <input 
+                                            type="text" name="name" 
+                                            value={studentInfo.name} onChange={handleInputChange}
+                                            className="w-full p-2 rounded-md border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm transition"
+                                            placeholder="Enter your name"
+                                        />
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Grade Level</label>
+                                            <div className="relative">
+                                                <select 
+                                                    name="grade" 
+                                                    value={studentInfo.grade} onChange={handleInputChange}
+                                                    className="w-full p-2 rounded-md border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm appearance-none bg-white"
+                                                >
+                                                    {gradeLevels.map(g => (
+                                                        <option key={g.value} value={g.value}>{g.label}</option>
+                                                    ))}
+                                                </select>
+                                                <Icons.ChevronDown className="absolute right-2 top-2.5 w-4 h-4 text-slate-400 pointer-events-none" />
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Date</label>
+                                            <input 
+                                                type="date" name="date" 
+                                                value={studentInfo.date} onChange={handleInputChange}
+                                                className="w-full p-2 rounded-md border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Book Title</label>
+                                        <input 
+                                            type="text" name="bookTitle" 
+                                            value={studentInfo.bookTitle} onChange={handleInputChange}
+                                            className="w-full p-2 rounded-md border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                                            placeholder="Title of the book"
+                                        />
+                                    </div>
+                                    
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Author</label>
+                                            <input 
+                                                type="text" name="author" 
+                                                value={studentInfo.author} onChange={handleInputChange}
+                                                className="w-full p-2 rounded-md border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Pages Read</label>
+                                            <input 
+                                                type="text" name="pagesRead" 
+                                                value={studentInfo.pagesRead} onChange={handleInputChange}
+                                                className="w-full p-2 rounded-md border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                                                placeholder="e.g. 20-45"
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-bold uppercase text-slate-500 mb-1">Genre</label>
+                                        <div className="flex gap-2">
+                                            {['fiction', 'non-fiction'].map(g => (
+                                                <button
+                                                    key={g}
+                                                    onClick={() => setStudentInfo(prev => ({...prev, genre: g}))}
+                                                    className={`flex-1 text-sm py-1.5 rounded-md border capitalize transition ${studentInfo.genre === g ? 'bg-indigo-50 border-indigo-500 text-indigo-700 font-medium' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+                                                >
+                                                    {g}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                </div>
+                            </div>
+
+                            {/* Template Selector */}
+                            <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+                                <div className="flex items-center gap-2 mb-4 text-indigo-700 font-semibold border-b pb-2">
+                                    <Icons.Layout className="w-5 h-5" />
+                                    <h2>Report Template</h2>
+                                </div>
+                                
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className="block text-xs font-bold uppercase text-slate-500 mb-2">Category</label>
+                                        <div className="space-y-1">
+                                            {categories.map(cat => (
+                                                <button
+                                                    key={cat.id}
+                                                    onClick={() => setSelectedCategory(cat.id)}
+                                                    className={`w-full text-left px-3 py-2 rounded-lg text-sm transition flex items-center justify-between group ${selectedCategory === cat.id ? 'bg-indigo-600 text-white' : 'hover:bg-indigo-50 text-slate-700'}`}
+                                                >
+                                                    <span>{cat.label}</span>
+                                                    {isRecommended(cat.id) && (
+                                                        <span className={`text-[10px] px-2 py-0.5 rounded-full ${selectedCategory === cat.id ? 'bg-indigo-500/50 text-white' : 'bg-indigo-100 text-indigo-700'}`}>
+                                                            Rec.
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    
+                                    <div>
+                                        <div className="flex items-center gap-2 mb-4 text-indigo-700 font-semibold border-b pb-2">
+                                            <Icons.Layout className="w-5 h-5" />
+                                            <h2>Format Type</h2>
+                                        </div>
+                                        <div className="grid grid-cols-1 gap-2">
+                                            {Object.entries(templates)
+                                                .filter(([_, t]) => t.category === selectedCategory)
+                                                .map(([key, t]) => (
+                                                    <button
+                                                        key={key}
+                                                        onClick={() => setSelectedTemplateId(key)}
+                                                        className={`text-left px-3 py-2.5 rounded-md border text-sm transition ${selectedTemplateId === key ? 'border-indigo-500 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-500' : 'border-slate-200 hover:border-indigo-300'}`}
+                                                    >
+                                                        <div className="font-medium">{t.title}</div>
+                                                        <div className="text-xs opacity-70 mt-0.5 line-clamp-1">{t.description}</div>
+                                                    </button>
+                                                ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                        </div>
+
+                        {/* Right Side: Report Preview/Editor */}
+                        <div className="lg:col-span-8">
+                            <div className="sticky top-6">
+                                
+                                {/* The "Paper" Container */}
+                                <div 
+                                    ref={reportRef}
+                                    className="bg-white shadow-xl min-h-[1000px] w-full mx-auto p-10 md:p-12 relative print-container"
+                                    style={{ fontFamily: "'Inter', sans-serif" }} 
+                                >
+                                    {/* Report Header (Print style) */}
+                                    <div className="border-b-4 border-slate-800 pb-4 mb-8 flex justify-between items-end">
+                                        <div>
+                                            <h1 className="text-4xl font-extrabold text-slate-800 uppercase tracking-tight">{currentTemplate.title}</h1>
+                                            <p className="text-slate-500 mt-1 text-sm font-medium">{currentTemplate.description}</p>
+                                        </div>
+                                        <div className="text-right hidden print:block">
+                                            <div className="text-sm font-bold text-slate-400">READING REPORT</div>
+                                        </div>
+                                    </div>
+
+                                    {/* Student Meta Data Grid */}
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-x-6 gap-y-4 mb-8 bg-slate-50 p-4 rounded-lg border border-slate-100 text-sm">
+                                        <div className="col-span-2 md:col-span-1">
+                                            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Name</span>
+                                            <div className="font-semibold text-slate-800 border-b border-slate-300 pb-1 min-h-[1.5em]">{studentInfo.name}</div>
+                                        </div>
+                                        <div className="col-span-2 md:col-span-1">
+                                            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Date</span>
+                                            <div className="text-slate-800 border-b border-slate-300 pb-1 min-h-[1.5em]">{studentInfo.date}</div>
+                                        </div>
+                                        <div className="col-span-2 md:col-span-1">
+                                            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Grade</span>
+                                            <div className="text-slate-800 border-b border-slate-300 pb-1 min-h-[1.5em]">{gradeLevels.find(g => g.value === studentInfo.grade)?.label}</div>
+                                        </div>
+                                        <div className="col-span-2 md:col-span-1">
+                                            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Pages</span>
+                                            <div className="text-slate-800 border-b border-slate-300 pb-1 min-h-[1.5em]">{studentInfo.pagesRead || 'Entire Book'}</div>
+                                        </div>
+                                        <div className="col-span-2 md:col-span-2">
+                                            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Book Title</span>
+                                            <div className="italic text-slate-800 border-b border-slate-300 pb-1 min-h-[1.5em]">{studentInfo.bookTitle}</div>
+                                        </div>
+                                        <div className="col-span-2 md:col-span-2">
+                                            <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Author</span>
+                                            <div className="text-slate-800 border-b border-slate-300 pb-1 min-h-[1.5em]">{studentInfo.author}</div>
+                                        </div>
+                                    </div>
+
+                                    {/* Dynamic Content Fields */}
+                                    <div className={`space-y-6 ${currentTemplate.layout === 'split' ? 'flex flex-row space-y-0 gap-6 flex-wrap' : ''}`}>
+                                        
+                                        {currentTemplate.layout === 'split' ? (
+                                        // Layout for Cornell Notes (Side by Side)
+                                        <>
+                                            <div className="w-1/3 flex flex-col gap-4">
+                                                {currentTemplate.fields.filter(f => f.id === 'cues').map(field => (
+                                                    <div key={field.id} className="flex-1">
+                                                        <label className="block text-sm font-bold text-indigo-900 uppercase mb-2 bg-indigo-50 p-1 rounded w-fit">{field.label}</label>
+                                                        <textarea
+                                                            className={`w-full p-3 border-2 border-slate-200 rounded-lg focus:border-indigo-400 focus:ring-0 resize-none transition-colors bg-white ${field.height || 'h-32'}`}
+                                                            placeholder={field.placeholder}
+                                                            value={reportData[field.id] || ''}
+                                                            onChange={(e) => handleReportChange(field.id, e.target.value)}
+                                                        />
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            <div className="w-2/3 flex flex-col gap-4">
+                                                {currentTemplate.fields.filter(f => f.id === 'notes').map(field => (
+                                                    <div key={field.id} className="flex-1">
+                                                        <label className="block text-sm font-bold text-indigo-900 uppercase mb-2 bg-indigo-50 p-1 rounded w-fit">{field.label}</label>
+                                                        <textarea
+                                                            className={`w-full p-3 border-2 border-slate-200 rounded-lg focus:border-indigo-400 focus:ring-0 resize-none transition-colors bg-white ${field.height || 'h-32'}`}
+                                                            placeholder={field.placeholder}
+                                                            value={reportData[field.id] || ''}
+                                                            onChange={(e) => handleReportChange(field.id, e.target.value)}
+                                                        />
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            {currentTemplate.fields.filter(f => f.id === 'summary').map(field => (
+                                                <div key={field.id} className="w-full mt-4">
+                                                    <label className="block text-sm font-bold text-indigo-900 uppercase mb-2 bg-indigo-50 p-1 rounded w-fit">{field.label}</label>
+                                                    <textarea
+                                                        className={`w-full p-3 border-2 border-slate-200 rounded-lg focus:border-indigo-400 focus:ring-0 resize-none transition-colors bg-white ${field.height || 'h-32'}`}
+                                                        placeholder={field.placeholder}
+                                                        value={reportData[field.id] || ''}
+                                                        onChange={(e) => handleReportChange(field.id, e.target.value)}
+                                                    />
+                                                </div>
+                                            ))}
+                                        </>
+                                        ) : currentTemplate.isRepeater ? (
+                                        // Layout for Vocabulary / Charts (Table-like rows)
+                                        <div className="w-full">
+                                            <div className="flex border-b-2 border-slate-800 pb-2 mb-4 gap-4">
+                                                {currentTemplate.repeaterFields.map(header => (
+                                                    <div key={header.id} className={`${header.width} font-bold text-xs uppercase text-slate-600`}>
+                                                        {header.label}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            {[0, 1, 2, 3, 4, 5].map((rowIdx) => (
+                                                <div key={rowIdx} className="flex gap-4 mb-4 items-stretch">
+                                                    {currentTemplate.repeaterFields.map(field => (
+                                                        <div key={field.id} className={`${field.width}`}>
+                                                            <textarea
+                                                                className="w-full h-16 p-2 border border-slate-200 rounded text-sm focus:border-indigo-400 focus:ring-0 resize-none"
+                                                                value={reportData.repeater?.[rowIdx]?.[field.id] || ''}
+                                                                onChange={(e) => handleRepeaterChange(rowIdx, field.id, e.target.value)}
+                                                            />
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ))}
+                                        </div>
+                                        ) : (
+                                        // Standard Stacked Layout
+                                        currentTemplate.fields.map(field => (
+                                            <div key={field.id} className="group">
+                                                <div className="flex items-center gap-2 mb-2">
+                                                    <div className="h-2 w-2 rounded-full bg-indigo-400"></div>
+                                                    <label className="block text-sm font-bold text-slate-700 uppercase tracking-wide group-focus-within:text-indigo-600 transition-colors">
+                                                        {field.label}
+                                                    </label>
+                                                </div>
+                                                
+                                                {field.type === 'textarea' ? (
+                                                    <textarea
+                                                        className={`w-full p-4 border-2 border-dashed border-slate-200 rounded-xl focus:border-solid focus:border-indigo-400 focus:ring-0 bg-slate-50 focus:bg-white transition-all resize-none placeholder-slate-300 ${field.height}`}
+                                                        placeholder={field.placeholder}
+                                                        value={reportData[field.id] || ''}
+                                                        onChange={(e) => handleReportChange(field.id, e.target.value)}
+                                                    />
+                                                ) : (
+                                                    <input
+                                                        type="text"
+                                                        className="w-full p-3 border-b-2 border-slate-200 focus:border-indigo-400 focus:outline-none bg-transparent transition-colors placeholder-slate-300 font-medium text-lg"
+                                                        placeholder={field.placeholder}
+                                                        value={reportData[field.id] || ''}
+                                                        onChange={(e) => handleReportChange(field.id, e.target.value)}
+                                                    />
+                                                )}
+                                            </div>
+                                        ))
+                                        )}
+                                    </div>
+
+                                    {/* Report Footer */}
+                                    <div className="mt-16 pt-8 border-t border-slate-200 text-center text-xs text-slate-400 flex justify-between items-center">
+                                        <span>Reading Report Generator</span>
+                                        <span>{new Date().toLocaleDateString()}</span>
+                                    </div>
+                                </div>
+
+                                <div className="text-center mt-6 text-slate-500 text-sm">
+                                    <p>Fill out the form above, then click 'Download PDF' to save your work!</p>
+                                </div>
+
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
